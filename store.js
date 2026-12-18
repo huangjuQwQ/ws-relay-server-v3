@@ -305,12 +305,12 @@ function upsertWhitelist(input) {
 /** 把某个名字记进 id_history（去重 + 限长） */
 function pushIdHistory(record, name) {
   const text = cleanText(name, 64);
-  if (!text) return;
+  if (!text) return false;
   const list = Array.isArray(record.id_history) ? record.id_history : [];
-  if (!list.some(function (v) { return String(v).toLowerCase() === text.toLowerCase(); })) {
-    list.push(text);
-  }
+  const exists = list.some(function (v) { return String(v).toLowerCase() === text.toLowerCase(); });
+  if (!exists) list.push(text);
   record.id_history = list.slice(-ID_HISTORY_LIMIT);
+  return !exists; // 只有真的新增了才算「有变化」，否则不写盘
 }
 
 /**
@@ -321,19 +321,18 @@ function touchLastSeen(uid, id) {
   const rec = getWhitelistByUid(uid);
   const name = cleanText(id, 64);
   if (!rec || !name) return false;
+  const lower = name.toLowerCase();
   const cur = rec.current_id ? rec.current_id.toLowerCase() : '';
-  if (name.toLowerCase() === (rec.last_seen_id || '').toLowerCase() && name.toLowerCase() === cur) {
-    return false;
-  }
+  const last = rec.last_seen_id ? rec.last_seen_id.toLowerCase() : '';
   let changed = false;
-  if (name.toLowerCase() !== (rec.last_seen_id || '').toLowerCase()) {
+  if (lower !== last) {
     if (rec.last_seen_id) pushIdHistory(rec, rec.last_seen_id);
     rec.last_seen_id = name;
     changed = true;
   }
-  if (name.toLowerCase() !== cur) {
-    pushIdHistory(rec, name);
-    changed = true;
+  if (lower !== cur) {
+    // 已经在 id_history 里就不再记、也不写盘（避免客户端反复发同一个错名时每次都重写整份文件）
+    changed = pushIdHistory(rec, name) || changed;
   }
   if (changed) {
     rec.updated_at = Date.now();
