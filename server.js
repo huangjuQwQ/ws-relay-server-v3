@@ -377,7 +377,12 @@ app.get('/avatar/:uid', function (req, res) {
   const uid = toUid(req.params.uid);
   if (uid === null) return fail(res, 400, 'bad_uid');
   const file = path.join(AVATAR_DIR, uid + '.png');
-  if (!fs.existsSync(file)) return fail(res, 404, 'avatar_not_found');
+  if (!fs.existsSync(file)) {
+    // 明确告诉客户端「现在还没有」不要缓存住，否则后来有图了客户端还拿旧结果
+    res.set('Cache-Control', 'no-store');
+    return fail(res, 404, 'avatar_not_found');
+  }
+  res.set('Cache-Control', 'public, max-age=60');
   return res.sendFile(file);
 });
 
