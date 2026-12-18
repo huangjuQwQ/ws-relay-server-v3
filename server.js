@@ -100,6 +100,49 @@ function isImageBuffer(buf) {
   return png || jpg || gif || webp;
 }
 
+/** 每个 uid 多久才允许去 Roblox 查一次头像（毫秒），避免每次心跳都打对方接口 */
+const AVATAR_LOOKUP_COOLDOWN_MS = 10 * 60 * 1000;
+const avatarLookupAt = new Map();
+
+/**
+ * 用 Roblox 公开缩略图接口按 UID 换头像地址（不需要任何 key）。
+ * 客户端没带 avatarUrl 时用这条路，保证头像不依赖脚本上报。
+ */
+async function resolveRobloxAvatarUrl(uid) {
+  const api = 'https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=' +
+    encodeURIComponent(uid) + '&size=420x420&format=Png&isCircular=false';
+  try {
+    const resp = await fetch(api, { redirect: 'follow' });
+    if (!resp.ok) {
+      console.log('[avatar] 查 Roblox 缩略图失败 uid=' + uid + ' status=' + resp.status);
+      return null;
+    }
+    const body = await resp.json();
+    const row = (body && Array.isArray(body.data) && body.data[0]) || null;
+    if (!row || row.state !== 'Completed' || !row.imageUrl) {
+      console.log('[avatar] Roblox 还没生成好 uid=' + uid + ' state=' + (row && row.state));
+      return null;
+    }
+    return row.imageUrl;
+  } catch (err) {
+    console.log('[avatar] 查 Roblox 缩略图异常 uid=' + uid + ' :: ' + err.message);
+    return null;
+  }
+}
+
+/** 头像缺失时，由服务端自己按 uid 去取一次（带冷却） */
+function ensureAvatarByUid(uid) {
+  const file = path.join(AVATAR_DIR, uid + '.png');
+  if (fs.existsSync(file)) return;
+  const now = Date.now();
+  const last = avatarLookupAt.get(uid) || 0;
+  if (now - last < AVATAR_LOOKUP_COOLDOWN_MS) return;
+  avatarLookupAt.set(uid, now);
+  resolveRobloxAvatarUrl(uid).then(function (url) {
+    if (url) downloadAvatarAsync(uid, url);
+  });
+}
+
 async function downloadAvatarAsync(uid, url) {
   try {
     const target = path.join(AVATAR_DIR, uid + '.png');
@@ -198,6 +241,9 @@ app.post('/verify', rateLimit, function (req, res) {
     // 不 await，不阻塞响应；是否需要下载交给 downloadAvatarAsync 判断：
     // 已缓存正常图片就跳过，坏缓存（上次抓到错误页/空文件）会被删掉重下
     downloadAvatarAsync(uid, avatarUrl);
+  } else {
+    // 客户端没带 avatarUrl：服务端自己按 UID 去 Roblox 取（带 10 分钟冷却）
+    ensureAvatarByUid(uid);
   }
 });
 
@@ -223,6 +269,8 @@ app.get('/poll', rateLimit, function (req, res) {
   if (id && store.adoptCurrentIdIfUnnamed(uid, id)) {
     console.log('[poll] 未命名记录已自动补上主 ID uid=' + uid + ' id=' + id);
   }
+  // 头像兜底：没有缓存就按 UID 去 Roblox 取一次（内部有冷却，不会每次心跳都打对方）
+  ensureAvatarByUid(uid);
 
   const cmd = store.takePendingCommand(uid); // 取出即写 delivered_at，避免重复下发
 

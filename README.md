@@ -107,7 +107,7 @@ npm run migrate                            # 也可单独 node migrate.js
 - `expiresAt` 为毫秒时间戳；`type` 必返；`key` 在 `email` 下必须为 `null`。
 - `idUpdated=true` 表示服务端记录了新名字（写进 `last_seen_id` / `id_history`）。
 - **只有 UID、没有 ID 的白名单记录（例如邮箱插件/管理端加人时没填名字）**：玩家下次出现时（`/verify` 或 `/poll`）服务端会**自动把这次提交的 ID 补成主 ID**（`current_id`），补过之后不再自动改（改名仍走 `confirm-rename`）。
-- 头像只在**放行分支**且请求带 `avatarUrl` 时才会去抓（被踢出的请求不缓存）；抓取是异步的、不阻塞响应。
+- 头像抓取是异步的、不阻塞响应：请求里带 `avatarUrl` 就用它；**没带时服务端会自己按 UID 去 Roblox 公开缩略图接口取**（`thumbnails.roblox.com/v1/users/avatar-headshot`，每个 uid 最多每 10 分钟查一次），所以头像不依赖脚本上报。被踢出的请求不缓存。
 - 抓到的内容会做**图片魔数校验**（PNG/JPEG/GIF/WebP），非图片（例如 CDN 返回的错误页）一律不写入；
   已存在但内容不是图片的旧缓存会被删掉重下（避免一次坏抓永久坏图）。失败/体积 >5MB 静默。
 
