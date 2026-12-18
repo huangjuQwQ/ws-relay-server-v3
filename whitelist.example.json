@@ -1,0 +1,23 @@
+{
+  "whitelist": [
+    {
+      "uid": 100001,
+      "username": "PlayerKey",
+      "key": "HJ-0001",
+      "expires": "2030-01-01 23:59:59"
+    },
+    {
+      "uid": 100002,
+      "username": "PlayerMail",
+      "email": "player@example.com",
+      "expires": "2030-06-01"
+    },
+    {
+      "uid": 100003,
+      "username": "PlayerBoth",
+      "type": "email",
+      "key": "HJ-0002",
+      "expires": "2030-06-01 23:59:59"
+    }
+  ]
+}
