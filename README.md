@@ -227,6 +227,8 @@ curl -X POST -H "x-admin-token: $ADMIN_TOKEN" -H "Content-Type: application/json
    Access Token：上一步生成的 token
 ```
 
+> 仓库**公开或私有都可以**：平台填仓库地址即可；公开仓库不需要 access token，私有仓库才需要上一步那个只读 token。
+
 > `.gitignore` 已排除 `node_modules/`、`.env`、`data/`、`avatars/`、`*.tmp`、`*.log`：
 > `data/` 与 `avatars/` 由平台持久磁盘在运行时生成，`.env` 由平台面板注入。
 
