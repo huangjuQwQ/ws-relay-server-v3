@@ -323,6 +323,22 @@ function touchLastSeen(uid, id) {
   return changed;
 }
 
+/**
+ * 未命名记录（只有 UID、没有 ID）在玩家出现时自动补上主 ID。
+ * 只在 current_id 为空时生效；补过之后就不再自动改（改名仍走 confirm-rename）。
+ */
+function adoptCurrentIdIfUnnamed(uid, id) {
+  const rec = getWhitelistByUid(uid);
+  const name = cleanText(id, 64);
+  if (!rec || !name) return false;
+  if (String(rec.current_id || "").trim() !== "") return false;
+  rec.current_id = name;
+  if (!rec.last_seen_id) rec.last_seen_id = name;
+  rec.updated_at = Date.now();
+  saveWhitelist();
+  return true;
+}
+
 /** 管理员确认改名：把 last_seen_id 提升为 current_id */
 function confirmRename(uid) {
   const rec = getWhitelistByUid(uid);
@@ -503,6 +519,7 @@ module.exports = {
   deleteWhitelist: deleteWhitelist,
   listWhitelist: listWhitelist,
   touchLastSeen: touchLastSeen,
+    adoptCurrentIdIfUnnamed: adoptCurrentIdIfUnnamed,
   confirmRename: confirmRename,
   addCommand: addCommand,
   takePendingCommand: takePendingCommand,

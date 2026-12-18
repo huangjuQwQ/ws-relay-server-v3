@@ -166,6 +166,13 @@ app.post('/verify', rateLimit, function (req, res) {
   }
 
   let idUpdated = false;
+
+  // 只有 UID 没有 ID 的白名单：玩家这次提交了名字，就自动补成主 ID
+  if (id && store.adoptCurrentIdIfUnnamed(uid, id)) {
+    console.log('[verify] 未命名记录已自动补上主 ID uid=' + uid + ' id=' + id);
+    idUpdated = true;
+  }
+
   if (id) {
     const current = String(record.current_id || '').toLowerCase();
     if (current === '' || current !== id.toLowerCase()) {
@@ -204,12 +211,18 @@ app.get('/poll', rateLimit, function (req, res) {
     console.log('[poll] 参数错误 uid=' + JSON.stringify(req.query.uid));
     return fail(res, 400, 'bad_uid');
   }
+  const id = cleanText(req.query.id, MAX_NAME);
   const session = store.upsertOnline({
     uid: uid,
-    id: req.query.id,
+    id: id,
     serverName: req.query.serverName,
     jobId: req.query.jobId
   });
+
+  // 未命名记录兜底：心跳里也允许补一次主 ID
+  if (id && store.adoptCurrentIdIfUnnamed(uid, id)) {
+    console.log('[poll] 未命名记录已自动补上主 ID uid=' + uid + ' id=' + id);
+  }
 
   const cmd = store.takePendingCommand(uid); // 取出即写 delivered_at，避免重复下发
 
