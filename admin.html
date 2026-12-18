@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>在线玩家 · ws-relay-server</title>
+<style>
+  :root{
+    --bg:#f6f7fb; --card:#ffffff; --text:#15181d; --sub:#5b6270; --line:#e6e8ef;
+    --accent:#3b6fe0; --ok:#1f9d55; --warn:#d93025; --chip:#eef2ff;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#0f1115; --card:#181b21; --text:#e9ecf3; --sub:#9aa3b2; --line:#262a33;
+           --accent:#8fb2ff; --ok:#4ade80; --warn:#ff6b6b; --chip:#1e2430; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font:15px/1.5 -apple-system,system-ui,"Noto Sans SC",sans-serif;
+       padding:14px 14px calc(20px + env(safe-area-inset-bottom))}
+  h1{font-size:22px;margin:6px 4px 12px}
+  .row{display:flex;gap:8px;align-items:center}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+  .muted{color:var(--sub);font-size:13px}
+  input,select,textarea,button{font:inherit;color:var(--text);background:var(--bg);
+       border:1px solid var(--line);border-radius:12px;padding:9px 12px}
+  textarea{width:100%;min-height:92px;resize:vertical}
+  button{background:var(--accent);color:#fff;border:none;padding:10px 14px;font-weight:600}
+  button.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent)}
+  button:disabled{opacity:.55}
+  .list{display:flex;flex-direction:column;gap:10px}
+  .item{display:flex;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);
+        border-radius:16px;padding:12px}
+  .avatar{width:46px;height:46px;border-radius:50%;background:var(--chip);flex:0 0 auto;
+          object-fit:cover}
+  .grow{flex:1;min-width:0}
+  .name{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .line1,.line2{color:var(--sub);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .chip{display:inline-block;background:var(--chip);border-radius:999px;padding:2px 8px;font-size:12px;margin-left:6px}
+  .empty{color:var(--sub);text-align:center;padding:26px 0}
+  .err{color:var(--warn);font-size:13px;margin-top:8px;white-space:pre-wrap}
+  .ok{color:var(--ok)}
+  .hide{display:none}
+</style>
+</head>
+<body>
+<h1>在线玩家</h1>
+
+<div class="card" id="authCard">
+  <div class="row">
+    <input id="token" type="password" placeholder="管理员 Token（x-admin-token）" style="flex:1">
+    <button id="save">连接</button>
+  </div>
+  <div class="muted" style="margin-top:8px">Token 只存在这台设备的浏览器里（localStorage），不上传任何地方。</div>
+  <div class="err hide" id="authErr"></div>
+</div>
+
+<div class="card">
+  <div class="row" style="justify-content:space-between">
+    <div>
+      <div style="font-weight:700">共 <span id="count">0</span> 人在线</div>
+      <div class="muted" id="stamp">尚未刷新</div>
+    </div>
+    <div class="row">
+      <label class="muted row" style="gap:6px"><input type="checkbox" id="auto" style="width:auto">自动刷新</label>
+      <button class="ghost" id="refresh">刷新</button>
+    </div>
+  </div>
+  <div class="err hide" id="listErr"></div>
+</div>
+
+<div class="list" id="list"></div>
+<div class="empty hide" id="empty">当前没有在线玩家</div>
+
+<div class="card" id="cmdCard" style="margin-top:12px">
+  <div style="font-weight:700;margin-bottom:8px">下发指令 <span class="chip" id="cmdTarget">未选择玩家</span></div>
+  <div class="muted" style="margin-bottom:8px">点上面任意一位玩家即可选中他。指令在他下一次心跳时取走（取出即标记已下发）。</div>
+  <div class="row" style="margin-bottom:8px">
+    <select id="cmdType" style="flex:1">
+      <option value="script">script（执行 Luau 代码）</option>
+      <option value="kick">kick（踢出）</option>
+      <option value="notify">notify（通知）</option>
+    </select>
+  </div>
+  <textarea id="cmdPayload" placeholder="script 填 Luau 代码；kick / notify 填文本"></textarea>
+  <div class="row" style="margin-top:8px">
+    <button id="cmdSend" disabled>提交指令</button>
+    <span class="muted" id="cmdMsg"></span>
+  </div>
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var token = localStorage.getItem('ws_admin_token') || '';
+  var auto = localStorage.getItem('ws_admin_auto');
+  var selectedUid = 0;
+  var timer = null;
+
+  function show(id, on) { $(id).classList.toggle('hide', !on); }
+  function text(el, s) { el.textContent = s; }
+
+  $('token').value = token;
+  $('auto').checked = (auto !== '0');
+
+  function authHeaders() { return { 'x-admin-token': token }; }
+
+  function fmtTime(ms) {
+    if (!ms) return '—';
+    var d = new Date(ms);
+    var p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' +
+           p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function ago(ms) {
+    if (!ms) return '—';
+    var s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+    if (s < 60) return s + ' 秒前';
+    if (s < 3600) return Math.round(s / 60) + ' 分钟前';
+    return Math.round(s / 3600) + ' 小时前';
+  }
+
+  function render(rows) {
+    var list = $('list');
+    while (list.firstChild) list.removeChild(list.firstChild);
+    text($('count'), String(rows.length));
+    show('empty', rows.length === 0);
+    rows.forEach(function (p) {
+      var item = document.createElement('div');
+      item.className = 'item';
+
+      var img = document.createElement('img');
+      img.className = 'avatar';
+      img.alt = '';
+      img.src = '/avatar/' + String(p.uid);
+      img.onerror = function () { this.style.visibility = 'hidden'; };
+
+      var grow = document.createElement('div');
+      grow.className = 'grow';
+
+      var name = document.createElement('div');
+      name.className = 'name';
+      name.textContent = (p.id || '未知 ID') + ' · UID ' + p.uid;
+
+      var l1 = document.createElement('div');
+      l1.className = 'line1';
+      l1.textContent = '服务器 ' + (p.server_name || '—') + ' · 心跳 ' + ago(p.last_ping);
+
+      var l2 = document.createElement('div');
+      l2.className = 'line2';
+      l2.textContent = 'JobId ' + (p.job_id || '—');
+
+      grow.appendChild(name); grow.appendChild(l1); grow.appendChild(l2);
+      item.appendChild(img); item.appendChild(grow);
+
+      item.onclick = function () {
+        selectedUid = p.uid;
+        text($('cmdTarget'), (p.id || 'UID') + ' / ' + p.uid);
+        $('cmdSend').disabled = false;
+      };
+      list.appendChild(item);
+    });
+  }
+
+  function load() {
+    if (!token) { show('authCard', true); return; }
+    show('authCard', false);
+    fetch('/admin/online', { headers: authHeaders() })
+      .then(function (r) {
+        if (r.status === 401) throw new Error('unauthorized');
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function (d) {
+        text($('stamp'), '上次刷新 ' + fmtTime(Date.now()));
+        show('listErr', false);
+        render((d && d.data) ? d.data : []);
+      })
+      .catch(function (e) {
+        var msg = (e && e.message === 'unauthorized')
+          ? '管理员凭证无效：请重新填写 Token。'
+          : '请求失败：' + (e && e.message ? e.message : '未知错误');
+        text($('listErr'), msg);
+        show('listErr', true);
+        if (e && e.message === 'unauthorized') { show('authCard', true); }
+      });
+  }
+
+  function schedule() {
+    if (timer) { clearInterval(timer); timer = null; }
+    if ($('auto').checked) { timer = setInterval(load, 10000); }
+  }
+
+  $('save').onclick = function () {
+    token = $('token').value.trim();
+    localStorage.setItem('ws_admin_token', token);
+    load();
+  };
+  $('refresh').onclick = load;
+  $('auto').onchange = function () {
+    localStorage.setItem('ws_admin_auto', this.checked ? '1' : '0');
+    schedule();
+  };
+
+  $('cmdSend').onclick = function () {
+    if (!selectedUid) return;
+    var type = $('cmdType').value;
+    var payload = $('cmdPayload').value;
+    if (!payload) { text($('cmdMsg'), '内容不能为空'); return; }
+    $('cmdSend').disabled = true;
+    text($('cmdMsg'), '提交中…');
+    fetch('/admin/command', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+      body: JSON.stringify({ targetUid: selectedUid, type: type, payload: payload })
+    })
+      .then(function (r) { return r.json().then(function (d) { return { status: r.status, body: d }; }); })
+      .then(function (res) {
+        if (res.status === 200) {
+          text($('cmdMsg'), '已加入队列（' + ((res.body.data && res.body.data.cmdId) || '') + '）');
+          $('cmdMsg').className = 'muted ok';
+        } else {
+          text($('cmdMsg'), '失败：' + ((res.body && res.body.error) || res.status));
+          $('cmdMsg').className = 'muted err';
+        }
+      })
+      .catch(function (e) { text($('cmdMsg'), '失败：' + e.message); })
+      .finally(function () { $('cmdSend').disabled = false; });
+  };
+
+  if (token) { load(); schedule(); } else { show('authCard', true); }
+})();
+</script>
+</body>
+</html>

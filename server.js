@@ -89,10 +89,27 @@ function rateLimit(req, res, next) {
 }
 
 // ===== 头像异步下载（Node 18 内置 fetch，失败静默）=====
+/** 只认真正的图片：PNG / JPEG / GIF / WebP 的魔数，其它（例如 CDN 返回的错误页）一律不存 */
+function isImageBuffer(buf) {
+  if (!buf || buf.length < 12) return false;
+  const b = buf;
+  const png = b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
+  const jpg = b[0] === 0xff && b[1] === 0xd8;
+  const gif = b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46;
+  const webp = b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP';
+  return png || jpg || gif || webp;
+}
+
 async function downloadAvatarAsync(uid, url) {
   try {
     const target = path.join(AVATAR_DIR, uid + '.png');
-    if (fs.existsSync(target)) return;
+    if (fs.existsSync(target)) {
+      // 已有缓存：正常图片就跳过；坏缓存（上次抓到错误页/空文件）删掉重下
+      const head = fs.readFileSync(target).subarray(0, 12);
+      if (isImageBuffer(head)) return;
+      fs.unlinkSync(target);
+      console.log('[avatar] 旧缓存不是图片，已删除重下 uid=' + uid);
+    }
     const resp = await fetch(url, { redirect: 'follow' });
     if (!resp.ok) {
       console.log('[avatar] 下载失败 uid=' + uid + ' status=' + resp.status);
@@ -101,6 +118,10 @@ async function downloadAvatarAsync(uid, url) {
     const buf = Buffer.from(await resp.arrayBuffer());
     if (!buf.length || buf.length > 5 * 1024 * 1024) {
       console.log('[avatar] 体积异常已忽略 uid=' + uid + ' bytes=' + buf.length);
+      return;
+    }
+    if (!isImageBuffer(buf)) {
+      console.log('[avatar] 返回的不是图片，已忽略 uid=' + uid + ' bytes=' + buf.length);
       return;
     }
     const tmp = target + '.tmp';
@@ -166,8 +187,10 @@ app.post('/verify', rateLimit, function (req, res) {
   console.log('[verify] 放行 uid=' + uid + ' id=' + id + ' type=' + record.type);
   res.json(payload);
 
-  if (avatarUrl && !fs.existsSync(path.join(AVATAR_DIR, uid + '.png'))) {
-    downloadAvatarAsync(uid, avatarUrl); // 不 await，不阻塞响应
+  if (avatarUrl) {
+    // 不 await，不阻塞响应；是否需要下载交给 downloadAvatarAsync 判断：
+    // 已缓存正常图片就跳过，坏缓存（上次抓到错误页/空文件）会被删掉重下
+    downloadAvatarAsync(uid, avatarUrl);
   }
 });
 
@@ -316,6 +339,24 @@ app.post('/admin/confirm-rename/:uid', adminAuth, function (req, res) {
   if (!record) return fail(res, 404, 'not_found');
   console.log('[admin] 确认改名 uid=' + uid + ' current_id=' + record.current_id);
   return res.json({ code: 200, data: record });
+});
+
+/** 管理端：清掉某个 uid 的头像缓存（下次放行时会重新抓） */
+app.delete('/admin/avatar/:uid', adminAuth, function (req, res) {
+  const uid = toUid(req.params.uid);
+  if (uid === null) return fail(res, 400, 'bad_uid');
+  const file = path.join(AVATAR_DIR, uid + '.png');
+  const existed = fs.existsSync(file);
+  if (existed) {
+    try {
+      fs.unlinkSync(file);
+    } catch (err) {
+      console.log('[error] 删除头像失败 uid=' + uid + ' :: ' + err.message);
+      return fail(res, 500, 'delete_failed');
+    }
+  }
+  console.log('[admin] 清除头像 uid=' + uid + ' existed=' + existed);
+  return res.json({ code: 200, data: { uid: uid, removed: existed } });
 });
 
 /** 头像静态返回 */

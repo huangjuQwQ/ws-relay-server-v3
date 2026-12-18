@@ -106,7 +106,9 @@ npm run migrate                            # 也可单独 node migrate.js
 
 - `expiresAt` 为毫秒时间戳；`type` 必返；`key` 在 `email` 下必须为 `null`。
 - `idUpdated=true` 表示服务端记录了新名字（写进 `last_seen_id` / `id_history`）。
-- 请求带 `avatarUrl` 且 `avatars/<uid>.png` 不存在时，服务端用 Node 18 内置 `fetch` 异步下载保存，**不阻塞响应**，失败静默。
+- 头像只在**放行分支**且请求带 `avatarUrl` 时才会去抓（被踢出的请求不缓存）；抓取是异步的、不阻塞响应。
+- 抓到的内容会做**图片魔数校验**（PNG/JPEG/GIF/WebP），非图片（例如 CDN 返回的错误页）一律不写入；
+  已存在但内容不是图片的旧缓存会被删掉重下（避免一次坏抓永久坏图）。失败/体积 >5MB 静默。
 
 ### GET /poll?uid=&id=&serverName=&jobId=
 
@@ -152,6 +154,7 @@ npm run migrate                            # 也可单独 node migrate.js
 | DELETE | `/admin/whitelist/:uid` | 删除白名单 |
 | POST | `/admin/confirm-rename/:uid` | 把 `last_seen_id` 提升为 `current_id` |
 | GET | `/avatar/:uid` | 静态返回 `avatars/<uid>.png`（图片直链，无 token） |
+| DELETE | `/admin/avatar/:uid` | 清掉该 uid 的头像缓存（下次放行时会重新抓，缓存坏了就靠它） |
 
 ```bash
 curl -H "x-admin-token: $ADMIN_TOKEN" https://<你的平台域名>/admin/online
